@@ -18,6 +18,7 @@
 | [`architecture/assembly-engine.md`](architecture/assembly-engine.md) | Binary Generation | Authenticode-safe PE footer (`cert_table_offset - 64`), Windows/macOS/Linux formats, reproducible builds, signing & SBOM |
 | [`architecture/runtime-and-rollback.md`](architecture/runtime-and-rollback.md) | Runtime & Updates | Same-volume atomic staging, rollback journal, Electron immutable app/runtime generations, scope-aware transaction roots, `--dry-run`, and delta updater |
 | [`architecture/installation-scope.md`](architecture/installation-scope.md) | Installation Scope | Per-user/machine-wide policy, native format capability matrix, elevation separation and scope-aware lifecycle |
+| [`architecture/custom-target-installers.md`](architecture/custom-target-installers.md) | Custom Target Installers | Adapter-driven addon, mod, plugin and extension installation; host/instance discovery, compatibility, dependencies, transactional updates and ownership |
 | [`architecture/security-and-sealing.md`](architecture/security-and-sealing.md) | Security & Sealing | Multi-Slot Envelope Encryption (`Argon2id` + `XChaCha20-Poly1305`), Recovery Key & X25519 Company Public Key slots, sealed `-packagex-detail`, local CA signing, white-label stealth |
 | [`architecture/updater-and-launcher.md`](architecture/updater-and-launcher.md) | Updater & Launcher | Signed update feeds, generic launcher behavior, Electron no-launcher exception, one-pending-runtime updates, embedded helper boundary and scope-aware scheduling |
 | [`architecture/product-and-editions.md`](architecture/product-and-editions.md) | Open-Core Editions | Free indie/OSS CLI bangers vs. paid enterprise rollouts, MDM policies, Cloud KMS, and recovery escrow |
@@ -38,6 +39,7 @@
 - [x] Specify Authenticode-safe PE footer discovery, same-volume staging, per-user/machine-wide scope, `elevate` + `asInvoker` runtime UAC, protected helper capabilities and `packx test` Desktop sandbox.
 - [x] Specify Multi-Slot Envelope Encryption (`Argon2id` + `XChaCha20-Poly1305` + Recovery Key / X25519 slots), local CA signing (`rcgen`), Target Capability Matrix, and canonical exit codes.
 - [ ] Freeze `wl_ui` widget trait interface so PackageX can develop against a mock UI backend while WinLook completes `wl_ui`.
+- [x] Specify adapter-driven custom target installers for addons, mods, plugins and extensions; define host/instance discovery, compatibility, ownership, rollback and security boundaries.
 
 ### Implementation detail references
 
