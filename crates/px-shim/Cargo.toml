@@ -1,0 +1,13 @@
+[package]
+name = "px-shim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "packx-shim"
+path = "src/main.rs"
+
+[dependencies]
+px-spec = { path = "../px-spec" }
+px-toolbelt = { path = "../px-toolbelt" }

@@ -1,0 +1,21 @@
+[package]
+name = "px-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+goblin.workspace = true
+hex.workspace = true
+px-crypto = { path = "../px-crypto" }
+px-script = { path = "../px-script" }
+px-spec = { path = "../px-spec" }
+px-ui-compiler = { path = "../px-ui-compiler" }
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+zeroize.workspace = true
+zstd.workspace = true

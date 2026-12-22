@@ -1,0 +1,20 @@
+[package]
+name = "px-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "packx"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+px-assembler = { path = "../px-assembler" }
+px-crypto = { path = "../px-crypto" }
+px-runtime = { path = "../px-runtime" }
+px-script = { path = "../px-script" }
+px-spec = { path = "../px-spec" }
+px-toolbelt = { path = "../px-toolbelt" }
+px-ui-bridge = { path = "../px-ui-bridge" }
+px-ui-compiler = { path = "../px-ui-compiler" }

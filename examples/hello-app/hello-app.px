@@ -1,0 +1,60 @@
+[package]
+name = "HelloApp"
+version = "1.0.0"
+engine = "2.4"
+publisher = "Kate-alt-69"
+app_id = "com.kastrick.helloapp"
+template = "hybrid-app"
+scope = "user"
+elevate = false
+targets = ["exe", "msi", "msix", "winget", "dmg", "pkg", "homebrew", "deb", "rpm", "appimage", "flatpak"]
+app_exe = "bin/hello-app"
+bin_exports = ["bin/hello-app"]
+
+[assembly]
+install_dir = "$appdata$/local/kastrick_examples/hello_app/*"
+allow_user_dir_override = true
+add_to_path = ["$instdir$/bin"]
+compression = "zstd"
+compression_level = 19
+reproducible = true
+generate_sbom = "cyclonedx"
+
+[[assembly.steps]]
+id = "extract-app"
+phase = "install"
+label = "Extracting HelloApp binaries"
+type = "extract"
+source = "./dist/**"
+target = "$instdir$"
+weight = 80
+ui_state = "extracting_files"
+
+[[assembly.steps]]
+id = "configure-runtime"
+phase = "post"
+label = "Configuring HelloApp via WASM Hook SDK"
+type = "script"
+entry = "./setup.s.px"
+compile_mode = "wasm"
+weight = 20
+ui_state = "updating_path"
+
+[ui]
+mode = "schema"
+entry = "../../plan/examples/wizard.pxs"
+theme = "winlook.dark"
+winlook_backend = "win10"
+headless_fallback = "tui"
+window_size = [680, 460]
+
+[updater]
+enabled = true
+feed_url = "https://releases.kastrick.dev/helloapp/update-feed.json"
+version_path = "$.version"
+priority_path = "$.priority"
+download_url_path = "$.url"
+sha256_path = "$.sha256"
+delta_patching = "zstd"
+launcher = "auto"
+check_interval_hours = 24

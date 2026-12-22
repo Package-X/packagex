@@ -1,0 +1,11 @@
+# setup.s.px — HelloApp WASM-first Hook SDK script
+def main():
+	os_name = packx.os.name()
+	arch = packx.os.arch()
+	packx.log.info(f"Configuring HelloApp for {os_name} ({arch})")
+	packx.ui.set_progress(85, "Creating runtime directories...")
+	packx.fs.ensure_dir("$instdir$/bin")
+	packx.fs.ensure_dir("$appdata$/hello-app")
+	packx.ui.set_progress(95, "Registering HelloApp on PATH...")
+	packx.env.add_path("$instdir$/bin")
+	packx.log.info("HelloApp runtime configuration complete.")

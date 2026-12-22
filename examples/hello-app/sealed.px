@@ -1,0 +1,52 @@
+[package]
+name = "HelloSealedApp"
+version = "1.0.0"
+engine = "2.4"
+publisher = "Kate-alt-69"
+app_id = "com.kastrick.hellosealed"
+template = "cli-path-app"
+scope = "user"
+elevate = false
+targets = ["exe"]
+bin_exports = ["bin/hello-app"]
+
+[assembly]
+install_dir = "$appdata$/local/kastrick_examples/hello_sealed/*"
+allow_user_dir_override = true
+add_to_path = ["$instdir$/bin"]
+compression = "zstd"
+compression_level = 19
+reproducible = false
+generate_sbom = "spdx"
+
+[security]
+encryption = "password"
+recovery = "key"
+recovery_contact = "Contact Kastrick IT Helpdesk for recovery unlock."
+
+[[assembly.steps]]
+id = "extract-app"
+phase = "install"
+label = "Extracting sealed binaries"
+type = "extract"
+source = "./dist/**"
+target = "$instdir$"
+weight = 80
+ui_state = "extracting_files"
+
+[[assembly.steps]]
+id = "configure-runtime"
+phase = "post"
+label = "Configuring sealed runtime via WASM"
+type = "script"
+entry = "./setup.s.px"
+compile_mode = "wasm"
+weight = 20
+ui_state = "updating_path"
+
+[ui]
+mode = "schema"
+entry = "../../plan/examples/wizard.pxs"
+theme = "winlook.dark"
+winlook_backend = "win10"
+headless_fallback = "tui"

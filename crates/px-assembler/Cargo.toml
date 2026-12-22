@@ -1,0 +1,25 @@
+[package]
+name = "px-assembler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ar.workspace = true
+base64.workspace = true
+goblin.workspace = true
+hex.workspace = true
+msi.workspace = true
+px-crypto = { path = "../px-crypto" }
+px-runtime = { path = "../px-runtime" }
+px-script = { path = "../px-script" }
+px-spec = { path = "../px-spec" }
+px-toolbelt = { path = "../px-toolbelt" }
+px-ui-compiler = { path = "../px-ui-compiler" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+walkdir.workspace = true
+zip.workspace = true
+zstd.workspace = true

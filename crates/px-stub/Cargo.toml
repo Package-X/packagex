@@ -1,0 +1,10 @@
+[package]
+name = "px-stub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+px-assembler = { path = "../px-assembler" }
+px-runtime = { path = "../px-runtime" }
+px-ui-bridge = { path = "../px-ui-bridge" }
