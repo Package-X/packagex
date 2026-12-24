@@ -1,0 +1,11 @@
+[package]
+name = "px-ui-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crossterm.workspace = true
+px-ui-compiler = { path = "../px-ui-compiler" }
+ratatui.workspace = true
+serde.workspace = true

@@ -1,0 +1,2 @@
+#!/usr/bin/env sh
+echo "Hello from HelloApp v1.0.0! Installed cleanly via PackageX."

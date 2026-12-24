@@ -14,6 +14,7 @@
 | :--- | :--- | :--- |
 | [`AGENTS.md`](../AGENTS.md) | Repo Ground Rules | Tab indentation, onboarding comments, white-label & UAC invariants, Phase 1 MVP vertical slice |
 | [`architecture/overview.md`](architecture/overview.md) | System Architecture | `packx` thin shim, Cargo workspace crates, standard Rust + crate SIMD ASM split, CI-only macOS stub builds |
+| [`architecture/studio-and-analyzer.md`](architecture/studio-and-analyzer.md) | Studio GUI & Analyzer | Two-part GPUI Studio (DaVinci-style launcher + sidebar editor), custom File Manager, `px-analyzer` cache/binary inspection, external providers, `wl_animate` UI designer |
 | [`architecture/toolbelt-and-sdk-cas.md`](architecture/toolbelt-and-sdk-cas.md) | Toolbelt & SDK Pool | Versioned engines, blocking OS lockfile (`toolbelt.lock`), atomic temp-rename extraction, `--offline`/`.pxbelt`, 32-char SHA-256 CAS pool |
 | [`architecture/assembly-engine.md`](architecture/assembly-engine.md) | Binary Generation | Authenticode-safe PE footer (`cert_table_offset - 64`), Windows/macOS/Linux formats, reproducible builds, signing & SBOM |
 | [`architecture/runtime-and-rollback.md`](architecture/runtime-and-rollback.md) | Runtime & Updates | Same-volume atomic staging, rollback journal, Electron immutable app/runtime generations, scope-aware transaction roots, `--dry-run`, and delta updater |

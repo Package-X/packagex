@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = [
+	"crates/px-spec",
+	"crates/px-toolbelt",
+	"crates/px-shim",
+	"crates/px-crypto",
+	"crates/px-script",
+	"crates/px-ui-compiler",
+	"crates/px-ui-bridge",
+	"crates/px-runtime",
+	"crates/px-assembler",
+	"crates/px-analyzer",
+	"crates/px-studio",
+	"crates/px-stub",
+	"crates/px-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+ar = "0.9"
+argon2 = "0.5"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.28"
+ed25519-dalek = { version = "2.1", features = ["rand_core"] }
+fs4 = "0.12"
+goblin = "0.9"
+hex = "0.4"
+msi = "0.8"
+rand = "0.8"
+ratatui = "0.29"
+rcgen = "0.13"
+semver = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+tar = "0.4"
+toml = "0.8"
+walkdir = "2.5"
+wasm-encoder = "0.225"
+wasmi = "0.40"
+x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+zeroize = { version = "1.8", features = ["derive"] }
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zstd = "0.13"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
