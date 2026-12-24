@@ -1,14 +1,16 @@
 //! Part 2 of PackageX Studio: Main Studio Editor with a persistent Left Sidebar
-//! (Project Name at the top defaulting to the selected folder name + separate tabs
-//! beneath: Overview & Analysis, Installer & Providers, UI Designer with `wl_animate`,
-//! Scripts & Security, and Build & Sandbox).
+//! (Project Name at the top defaulting to the selected folder name + all 7 PackageX tabs:
+//! Overview & Analysis, Package & Targets, Steps & Pipeline, Scripts & Languages,
+//! UI Editor (WinLook), Security/Signing/Updater, and Build/Inspect/Sandbox).
 
 use crate::file_manager::format_bytes;
-use crate::state::{ActiveField, EditorTab};
+use crate::state::{studio_store_path, ActiveField, EditorTab, ProjectConfigDraft};
+use crate::text_edit::render_single_line_text;
 use crate::PackageXStudio;
 use gpui::{
-	div, prelude::*, px, rgb, Context, ElementId, FontWeight, SharedString, Window,
+	div, prelude::*, px, rgb, ClickEvent, Context, ElementId, FontWeight, SharedString, Window,
 };
+use px_analyzer::ProjectAnalysis;
 
 impl PackageXStudio {
 	/// Renders Part 2 (Main Studio Editor): Left Sidebar + Active Tab Workspace.
@@ -36,10 +38,10 @@ impl PackageXStudio {
 			.size_full()
 			.bg(rgb(0x1a1b22))
 			.text_color(rgb(0xe8eaf0))
-			// LEFT SIDEBAR: Top = Project Name (defaults to folder name) + tabs beneath
+			// LEFT SIDEBAR: Top = Project Name (defaults to folder name) + all PackageX tabs beneath
 			.child(
 				div()
-					.w(px(252.0))
+					.w(px(260.0))
 					.h_full()
 					.bg(rgb(0x14151b))
 					.border_r_1()
@@ -93,7 +95,7 @@ impl PackageXStudio {
 													.child(analysis.tech_stack.label()),
 											),
 									)
-									// Project Name (defaults to folder name, click to edit)
+									// Editable Project Name (defaults to folder name)
 									.child(
 										div()
 											.id("ed-project-name-box")
@@ -107,17 +109,21 @@ impl PackageXStudio {
 											.cursor_text()
 											.text_base()
 											.font_weight(FontWeight::BOLD)
-											.text_color(rgb(0xf4f6fa))
-											.on_click(cx.listener(|this, _, window, cx| {
-												this.active_field = Some(ActiveField::ProjectName);
-												window.focus(&this.focus_handle, cx);
-												cx.notify();
+											.on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+												let clicks = match ev {
+													ClickEvent::Mouse(m) => m.down.click_count,
+													_ => 1,
+												};
+												this.focus_field(ActiveField::ProjectName, window, cx, clicks >= 2);
 											}))
-											.child(if proj_name_focused {
-												format!("{}|", draft.project_name)
-											} else {
-												draft.project_name.clone()
-											}),
+											.child(render_single_line_text(
+												&draft.project_name,
+												"Project Name...",
+												&self.text_edit,
+												proj_name_focused,
+												0xf4f6fa,
+												0x6e7487,
+											)),
 									)
 									.child(
 										div()
@@ -164,7 +170,7 @@ impl PackageXStudio {
 											.text_color(if selected { rgb(0xffffff) } else { rgb(0x9ca3b8) })
 											.on_click(cx.listener(move |this, _, _, cx| {
 												this.editor_tab = tab;
-												if tab == EditorTab::UiDesigner {
+												if tab == EditorTab::UiEditor {
 													if let Some(ui) = &mut this.ui_designer {
 														ui.replay();
 													}
@@ -188,7 +194,11 @@ impl PackageXStudio {
 								div()
 									.text_xs()
 									.text_color(rgb(0x888ea2))
-									.child(format!("Provider: {}", draft.selected_provider.label())),
+									.child(format!(
+										"Provider: {} · {} steps",
+										draft.selected_provider.label(),
+										draft.steps.len()
+									)),
 							)
 							.child(
 								div()
@@ -202,8 +212,7 @@ impl PackageXStudio {
 									.text_xs()
 									.text_color(rgb(0xd4d8e4))
 									.on_click(cx.listener(|this, _, _, cx| {
-										this.open_file_manager();
-										cx.notify();
+										this.open_file_manager(cx);
 									}))
 									.child("Change Project Folder..."),
 							),
@@ -254,6 +263,24 @@ impl PackageXStudio {
 									})
 									.child(
 										div()
+											.id("ed-save-all-btn")
+											.px_3()
+											.py_1()
+											.rounded_sm()
+											.bg(rgb(0xe05a47))
+											.hover(|s| s.bg(rgb(0xed6b58)))
+											.cursor_pointer()
+											.text_xs()
+											.font_weight(FontWeight::SEMIBOLD)
+											.text_color(rgb(0xffffff))
+											.on_click(cx.listener(|this, _, _, cx| {
+												this.save_active_provider_config();
+												cx.notify();
+											}))
+											.child("Save Project Config"),
+									)
+									.child(
+										div()
 											.id("ed-rescan-btn")
 											.px_3()
 											.py_1()
@@ -266,10 +293,8 @@ impl PackageXStudio {
 											.on_click(cx.listener(|this, _, _, cx| {
 												if let Some(ref a) = this.current_analysis {
 													let dir = a.root_dir.clone();
-													this.open_project_folder(&dir);
-													this.banner_message = Some("Re-analyzed project folder.".to_string());
+													this.begin_analyzing_folder(dir, cx);
 												}
-												cx.notify();
 											}))
 											.child("Re-Analyze Folder"),
 									),
@@ -284,9 +309,11 @@ impl PackageXStudio {
 							.p_5()
 							.child(match active_tab {
 								EditorTab::Overview => self.render_tab_overview(&analysis, cx).into_any_element(),
-								EditorTab::Providers => self.render_tab_providers(&analysis, &draft, cx).into_any_element(),
-								EditorTab::UiDesigner => self.render_tab_ui_designer(window, cx).into_any_element(),
-								EditorTab::ScriptsSecurity => self.render_tab_scripts_security(&analysis, &draft, cx).into_any_element(),
+								EditorTab::PackageTargets => self.render_tab_providers(&analysis, &draft, cx).into_any_element(),
+								EditorTab::StepsPipeline => self.render_tab_steps_pipeline(&analysis, &draft, cx).into_any_element(),
+								EditorTab::ScriptsLanguages => self.render_tab_scripts_languages(&analysis, &draft, cx).into_any_element(),
+								EditorTab::UiEditor => self.render_tab_ui_designer(window, cx).into_any_element(),
+								EditorTab::SecuritySigningUpdater => self.render_tab_security_signing_updater(&draft, cx).into_any_element(),
 								EditorTab::BuildSandbox => self.render_tab_build_sandbox(&analysis, &draft, cx).into_any_element(),
 							}),
 					),
@@ -295,7 +322,7 @@ impl PackageXStudio {
 
 	fn render_tab_overview(
 		&self,
-		analysis: &px_analyzer::ProjectAnalysis,
+		analysis: &ProjectAnalysis,
 		cx: &mut Context<Self>,
 	) -> impl IntoElement {
 		let fw_text = if analysis.detected_frameworks.is_empty() {
@@ -308,12 +335,12 @@ impl PackageXStudio {
 		} else {
 			"CLI / Headless (or unbuilt)"
 		};
+		let registry_path = studio_store_path().display().to_string();
 
 		div()
 			.flex()
 			.flex_col()
 			.gap_4()
-			// Quick Action Banner
 			.child(
 				div()
 					.p_4()
@@ -339,7 +366,13 @@ impl PackageXStudio {
 								div()
 									.text_xs()
 									.text_color(rgb(0x9ca3b8))
-									.child(format!("Frameworks: {fw_text} · UI Mode: {ui_badge} · Payload Source: {}", analysis.recommended_source_dir)),
+									.child(format!("Frameworks: {fw_text} · UI Mode: {ui_badge} · Source: {}", analysis.recommended_source_dir)),
+							)
+							.child(
+								div()
+									.text_xs()
+									.text_color(rgb(0x7c8296))
+									.child(format!("Studio Registry: {registry_path} | Project Manifest: {}/app.px", analysis.root_dir.display())),
 							),
 					)
 					.child(
@@ -358,7 +391,7 @@ impl PackageXStudio {
 								this.save_active_provider_config();
 								cx.notify();
 							}))
-							.child("Save / Generate app.px + wizard.pxs"),
+							.child("Save app.px + wizard.pxs"),
 					),
 			)
 			// Git Repo Card
@@ -432,7 +465,7 @@ impl PackageXStudio {
 					}))
 				}),
 			)
-			// Binary / PE / ELF Assembly Analysis
+			// Compiled Binary & Assembly Inspection
 			.child(
 				section_card("Compiled Binary & Assembly UI Inspection (goblin)").child(if analysis.binaries.is_empty() {
 					div()
@@ -483,13 +516,35 @@ impl PackageXStudio {
 					}))
 				}),
 			)
-			// Existing Installers
+			// Detected Scripts & Existing Installers
+			.child(
+				section_card("Detected Scripts & Cross-OS Gaps").child(if analysis.scripts.is_empty() {
+					div().text_xs().text_color(rgb(0x888ea2)).child("No .s.px, .ps1, .sh, .bat, or .py scripts detected yet.")
+				} else {
+					div()
+						.flex()
+						.flex_col()
+						.gap_1()
+						.children(analysis.scripts.iter().map(|s| {
+							div()
+								.px_3()
+								.py_1()
+								.rounded_sm()
+								.bg(rgb(0x181a22))
+								.flex()
+								.items_center()
+								.justify_between()
+								.child(div().text_xs().child(format!("{} ({})", s.relative_path, s.language)))
+								.child(div().text_xs().text_color(rgb(0x8ec5ff)).child(format!("target: {}", s.target_os_hint)))
+						}))
+						.children(analysis.script_gaps.iter().map(|g| {
+							div().px_3().py_1().rounded_sm().bg(rgb(0x362b1a)).text_xs().text_color(rgb(0xf7d88b)).child(format!("! {g}"))
+						}))
+				}),
+			)
 			.child(
 				section_card("Existing Installer Configurations").child(if analysis.existing_installers.is_empty() {
-					div()
-						.text_xs()
-						.text_color(rgb(0x888ea2))
-						.child("No existing .px, .nsi, .iss, .wxs, or .mpdev files found.")
+					div().text_xs().text_color(rgb(0x888ea2)).child("No existing .px, .nsi, .iss, .wxs, or .mpdev files found.")
 				} else {
 					div().flex().flex_col().gap_1().children(analysis.existing_installers.iter().map(|i| {
 						div()
@@ -509,8 +564,8 @@ impl PackageXStudio {
 
 	fn render_tab_providers(
 		&self,
-		analysis: &px_analyzer::ProjectAnalysis,
-		draft: &crate::state::ProjectConfigDraft,
+		analysis: &ProjectAnalysis,
+		draft: &ProjectConfigDraft,
 		cx: &mut Context<Self>,
 	) -> impl IntoElement {
 		let all_targets = [
@@ -521,7 +576,7 @@ impl PackageXStudio {
 			.flex()
 			.flex_col()
 			.gap_4()
-			// Provider Switcher (PackageX, Master Packager, NSIS, Inno Setup, WiX)
+			// Provider Switcher
 			.child(
 				section_card("Installer Provider Selection").child(
 					div()
@@ -569,9 +624,9 @@ impl PackageXStudio {
 						})),
 				),
 			)
-			// PackageX / Provider Configuration Fields
+			// Full [package] & [assembly] Configuration
 			.child(
-				section_card("Installer Metadata & Targets").child(
+				section_card("Package Metadata, Scope, Compression, Electron & Output Targets").child(
 					div()
 						.flex()
 						.flex_col()
@@ -580,17 +635,48 @@ impl PackageXStudio {
 						.child(self.editable_row("Publisher", &draft.publisher, ActiveField::Publisher, cx))
 						.child(self.editable_row("App ID", &draft.app_id, ActiveField::AppId, cx))
 						.child(self.editable_row("Install Dir", &draft.install_dir, ActiveField::InstallDir, cx))
-						// Scope & Elevation selectors
+						.child(self.editable_row("App Exe", &draft.app_exe, ActiveField::AppExe, cx))
+						.child(self.editable_row("Bin Exports", &draft.bin_exports, ActiveField::BinExports, cx))
+						.child(self.editable_row("Add To $PATH", &draft.add_to_path, ActiveField::AddToPath, cx))
+						// Template selector
 						.child(
 							div()
 								.flex()
+								.flex_wrap()
+								.items_center()
+								.gap_2()
+								.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Template:"))
+								.children(["desktop-app", "cli-path-app", "hybrid-app", "system-service"].into_iter().map(|tpl| {
+									let on = draft.template == tpl;
+									div()
+										.id(ElementId::Name(SharedString::from(format!("tpl-{tpl}"))))
+										.px_2()
+										.py_1()
+										.rounded_sm()
+										.bg(if on { rgb(0xe05a47) } else { rgb(0x232632) })
+										.cursor_pointer()
+										.text_xs()
+										.on_click(cx.listener(move |this, _, _, cx| {
+											if let Some(d) = &mut this.config_draft {
+												d.template = tpl.to_string();
+											}
+											cx.notify();
+										}))
+										.child(tpl)
+								})),
+						)
+						// Scope + Elevate + Compression + Reproducible + SBOM + Electron
+						.child(
+							div()
+								.flex()
+								.flex_wrap()
 								.items_center()
 								.gap_4()
 								.child(
 									div()
 										.flex()
 										.items_center()
-										.gap_2()
+										.gap_1()
 										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Scope:"))
 										.children(["user", "machine", "choice"].into_iter().map(|s| {
 											let active = draft.scope == s;
@@ -615,10 +701,10 @@ impl PackageXStudio {
 									div()
 										.flex()
 										.items_center()
-										.gap_2()
+										.gap_1()
 										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Elevate:"))
-										.children(["false", "true", "\"auto\""].into_iter().map(|e| {
-											let active = draft.elevate == e || (e == "\"auto\"" && draft.elevate == "auto");
+										.children(["false", "true", "auto"].into_iter().map(|e| {
+											let active = draft.elevate == e || (e == "auto" && draft.elevate == "\"auto\"");
 											div()
 												.id(ElementId::Name(SharedString::from(format!("elev-{e}"))))
 												.px_2()
@@ -635,6 +721,122 @@ impl PackageXStudio {
 												}))
 												.child(e)
 										})),
+								)
+								.child(
+									div()
+										.flex()
+										.items_center()
+										.gap_1()
+										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Compression:"))
+										.children(["zstd", "lzma", "none"].into_iter().map(|c| {
+											let active = draft.compression == c;
+											div()
+												.id(ElementId::Name(SharedString::from(format!("cmp-{c}"))))
+												.px_2()
+												.py_1()
+												.rounded_sm()
+												.bg(if active { rgb(0x3a64d8) } else { rgb(0x232632) })
+												.cursor_pointer()
+												.text_xs()
+												.on_click(cx.listener(move |this, _, _, cx| {
+													if let Some(d) = &mut this.config_draft {
+														d.compression = c.to_string();
+													}
+													cx.notify();
+												}))
+												.child(c)
+										})),
+								),
+						)
+						.child(
+							div()
+								.flex()
+								.flex_wrap()
+								.items_center()
+								.gap_3()
+								.child(
+									div()
+										.id("pkg-repro-toggle")
+										.px_2()
+										.py_1()
+										.rounded_sm()
+										.bg(if draft.reproducible { rgb(0x28382c) } else { rgb(0x232632) })
+										.cursor_pointer()
+										.text_xs()
+										.on_click(cx.listener(|this, _, _, cx| {
+											if let Some(d) = &mut this.config_draft {
+												d.reproducible = !d.reproducible;
+											}
+											cx.notify();
+										}))
+										.child(if draft.reproducible { "Reproducible: ON" } else { "Reproducible: OFF" }),
+								)
+								.child(
+									div()
+										.id("pkg-dir-override-toggle")
+										.px_2()
+										.py_1()
+										.rounded_sm()
+										.bg(if draft.allow_user_dir_override { rgb(0x28382c) } else { rgb(0x232632) })
+										.cursor_pointer()
+										.text_xs()
+										.on_click(cx.listener(|this, _, _, cx| {
+											if let Some(d) = &mut this.config_draft {
+												d.allow_user_dir_override = !d.allow_user_dir_override;
+											}
+											cx.notify();
+										}))
+										.child(if draft.allow_user_dir_override { "Dir Override: YES" } else { "Dir Override: NO" }),
+								)
+								.child(
+									div()
+										.flex()
+										.items_center()
+										.gap_1()
+										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("SBOM:"))
+										.children(["cyclonedx", "spdx", "none"].into_iter().map(|sb| {
+											let active = draft.generate_sbom == sb;
+											div()
+												.id(ElementId::Name(SharedString::from(format!("sbom-{sb}"))))
+												.px_2()
+												.py_1()
+												.rounded_sm()
+												.bg(if active { rgb(0x2d3a4b) } else { rgb(0x232632) })
+												.cursor_pointer()
+												.text_xs()
+												.on_click(cx.listener(move |this, _, _, cx| {
+													if let Some(d) = &mut this.config_draft {
+														d.generate_sbom = sb.to_string();
+													}
+													cx.notify();
+												}))
+												.child(sb)
+										})),
+								)
+								.child(
+									div()
+										.flex()
+										.items_center()
+										.gap_1()
+										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Electron:"))
+										.children(["prompt", "enabled", "disabled"].into_iter().map(|el_opt| {
+											let active = draft.electron_optimization == el_opt;
+											div()
+												.id(ElementId::Name(SharedString::from(format!("elec-{el_opt}"))))
+												.px_2()
+												.py_1()
+												.rounded_sm()
+												.bg(if active { rgb(0x2d3a4b) } else { rgb(0x232632) })
+												.cursor_pointer()
+												.text_xs()
+												.on_click(cx.listener(move |this, _, _, cx| {
+													if let Some(d) = &mut this.config_draft {
+														d.electron_optimization = el_opt.to_string();
+													}
+													cx.notify();
+												}))
+												.child(el_opt)
+										})),
 								),
 						)
 						// Target toggles
@@ -643,7 +845,7 @@ impl PackageXStudio {
 								.flex()
 								.flex_col()
 								.gap_2()
-								.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("PackageX Output Targets:"))
+								.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("PackageX Output Targets (11 Supported):"))
 								.child(
 									div()
 										.flex()
@@ -700,431 +902,16 @@ impl PackageXStudio {
 			)
 	}
 
-	fn render_tab_ui_designer(
-		&mut self,
-		window: &mut Window,
-		cx: &mut Context<Self>,
-	) -> impl IntoElement {
-		let Some(ui) = &mut self.ui_designer else {
-			return div().child("UI Designer not initialized.");
-		};
-		let still_animating = ui.tick();
-		let transition_t = ui.transition_tween.value() as f32;
-		let progress_pct = ui.progress_tween.value() as f32;
-
-		let theme = ui.theme.clone();
-		let backend = ui.backend.clone();
-		let easing_name = ui.easing_name.clone();
-		let window_title = ui.window_title.clone();
-		let welcome_heading = ui.welcome_heading.clone();
-		let accent_rgb = ui.accent_rgb;
-		let preview_state = ui.preview_state.clone();
-		let is_dark = theme != "winlook.light";
-
-		if still_animating {
-			cx.on_next_frame(window, |_, _, cx| {
-				cx.notify();
-			});
-		}
-
-		let card_bg = if is_dark { rgb(0x181a22) } else { rgb(0xf4f5f8) };
-		let card_fg = if is_dark { rgb(0xf0f2f8) } else { rgb(0x1b1d24) };
-		let sub_fg = if is_dark { rgb(0x9ca3b8) } else { rgb(0x586074) };
-		let slide_offset = (1.0 - transition_t) * 24.0;
-
-		div()
-			.flex()
-			.gap_4()
-			// Left Controls
-			.child(
-				div()
-					.w(px(330.0))
-					.flex()
-					.flex_col()
-					.gap_3()
-					.child(
-						section_card("Custom Installer UI & WinLook wl_animate").child(
-							div()
-								.flex()
-								.flex_col()
-								.gap_3()
-								.child(self.editable_row("Window Title", &window_title, ActiveField::UiWindowTitle, cx))
-								.child(self.editable_row("Welcome Heading", &welcome_heading, ActiveField::UiWelcomeHeading, cx))
-								.child(
-									div()
-										.flex()
-										.flex_col()
-										.gap_1()
-										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Theme & Backend:"))
-										.child(
-											div()
-												.flex()
-												.flex_wrap()
-												.gap_1()
-												.children(["winlook.dark", "winlook.light"].into_iter().map(|th| {
-													let on = theme == th;
-													div()
-														.id(ElementId::Name(SharedString::from(format!("th-{th}"))))
-														.px_2()
-														.py_1()
-														.rounded_sm()
-														.bg(if on { rgb(0xe05a47) } else { rgb(0x232632) })
-														.cursor_pointer()
-														.text_xs()
-														.on_click(cx.listener(move |this, _, _, cx| {
-															if let Some(u) = &mut this.ui_designer {
-																u.theme = th.to_string();
-																u.replay();
-															}
-															cx.notify();
-														}))
-														.child(th)
-												}))
-												.children(["win10", "win11", "html"].into_iter().map(|bk| {
-													let on = backend == bk;
-													div()
-														.id(ElementId::Name(SharedString::from(format!("bk-{bk}"))))
-														.px_2()
-														.py_1()
-														.rounded_sm()
-														.bg(if on { rgb(0x3a64d8) } else { rgb(0x232632) })
-														.cursor_pointer()
-														.text_xs()
-														.on_click(cx.listener(move |this, _, _, cx| {
-															if let Some(u) = &mut this.ui_designer {
-																u.backend = bk.to_string();
-															}
-															cx.notify();
-														}))
-														.child(bk)
-												})),
-										),
-								)
-								// WinLook `wl_animate` Easing Picker
-								.child(
-									div()
-										.flex()
-										.flex_col()
-										.gap_1()
-										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("WinLook wl_animate Curve:"))
-										.child(
-											div()
-												.flex()
-												.flex_wrap()
-												.gap_1()
-												.children(["EaseOutCubic", "EaseInOutCubic", "EaseOutQuad", "EaseOutSine", "Linear"].into_iter().map(|ease| {
-													let on = easing_name == ease;
-													div()
-														.id(ElementId::Name(SharedString::from(format!("ease-{ease}"))))
-														.px_2()
-														.py_1()
-														.rounded_sm()
-														.bg(if on { rgb(0xe05a47) } else { rgb(0x232632) })
-														.cursor_pointer()
-														.text_xs()
-														.on_click(cx.listener(move |this, _, _, cx| {
-															if let Some(u) = &mut this.ui_designer {
-																u.set_easing(ease);
-															}
-															cx.notify();
-														}))
-														.child(ease)
-												})),
-										),
-								)
-								// Accent Colors
-								.child(
-									div()
-										.flex()
-										.items_center()
-										.gap_2()
-										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Accent:"))
-										.children([0xe05a47u32, 0x3b82f6, 0x10b981, 0xa855f7, 0xf59e0b].into_iter().enumerate().map(|(i, c)| {
-											div()
-												.id(ElementId::Name(SharedString::from(format!("acc-{i}"))))
-												.size(px(20.0))
-												.rounded_sm()
-												.bg(rgb(c))
-												.border_2()
-												.border_color(if accent_rgb == c { rgb(0xffffff) } else { rgb(0x181a22) })
-												.cursor_pointer()
-												.on_click(cx.listener(move |this, _, _, cx| {
-													if let Some(u) = &mut this.ui_designer {
-														u.accent_rgb = c;
-													}
-													cx.notify();
-												}))
-										})),
-								)
-								// Screen State Switcher
-								.child(
-									div()
-										.flex()
-										.flex_col()
-										.gap_1()
-										.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Preview Screen State:"))
-										.child(
-											div()
-												.flex()
-												.flex_wrap()
-												.gap_1()
-												.children(["welcome", "password_prompt", "extracting_files", "finished"].into_iter().map(|st| {
-													let on = preview_state == st;
-													div()
-														.id(ElementId::Name(SharedString::from(format!("st-{st}"))))
-														.px_2()
-														.py_1()
-														.rounded_sm()
-														.bg(if on { rgb(0x2c3e50) } else { rgb(0x232632) })
-														.border_1()
-														.border_color(if on { rgb(0x63b3ed) } else { rgb(0x2c3040) })
-														.cursor_pointer()
-														.text_xs()
-														.on_click(cx.listener(move |this, _, _, cx| {
-															if let Some(u) = &mut this.ui_designer {
-																u.preview_state = st.to_string();
-																u.replay();
-															}
-															cx.notify();
-														}))
-														.child(st)
-												})),
-										),
-								)
-								// Replay + Save buttons
-								.child(
-									div()
-										.pt_2()
-										.flex()
-										.gap_2()
-										.child(
-											div()
-												.id("ui-replay-btn")
-												.px_3()
-												.py_1()
-												.rounded_sm()
-												.bg(rgb(0x272a36))
-												.hover(|s| s.bg(rgb(0x343848)))
-												.cursor_pointer()
-												.text_xs()
-												.on_click(cx.listener(|this, _, _, cx| {
-													if let Some(u) = &mut this.ui_designer {
-														u.replay();
-													}
-													cx.notify();
-												}))
-												.child("▶ Replay wl_animate"),
-										)
-										.child(
-											div()
-												.id("ui-save-pxs")
-												.px_3()
-												.py_1()
-												.rounded_sm()
-												.bg(rgb(0xe05a47))
-												.hover(|s| s.bg(rgb(0xed6b58)))
-												.cursor_pointer()
-												.text_xs()
-												.font_weight(FontWeight::SEMIBOLD)
-												.text_color(rgb(0xffffff))
-												.on_click(cx.listener(|this, _, _, cx| {
-													if let (Some(u), Some(a)) = (&this.ui_designer, &this.current_analysis) {
-														match u.save_wizard_pxs(&a.root_dir) {
-															Ok(p) => this.banner_message = Some(format!("Saved {}", p.display())),
-															Err(e) => this.banner_message = Some(e),
-														}
-													}
-													cx.notify();
-												}))
-												.child("Save wizard.pxs"),
-										),
-								),
-						),
-					),
-			)
-			// Right Animated Installer Window Preview (driven by wl_animate)
-			.child(
-				div()
-					.flex_1()
-					.p_4()
-					.rounded_md()
-					.bg(rgb(0x13141a))
-					.border_1()
-					.border_color(rgb(0x282b38))
-					.flex()
-					.flex_col()
-					.items_center()
-					.justify_center()
-					.gap_3()
-					.child(
-						div()
-							.text_xs()
-							.text_color(rgb(0x888ea2))
-							.child(format!("Live Preview · WinLook wl_animate ({easing_name}) · Backend: {backend}")),
-					)
-					.child(
-						div()
-							.mt(px(slide_offset))
-							.w(px(460.0))
-							.h(px(310.0))
-							.rounded_lg()
-							.bg(card_bg)
-							.border_1()
-							.border_color(rgb(accent_rgb))
-							.shadow_lg()
-							.flex()
-							.flex_col()
-							.justify_between()
-							.overflow_hidden()
-							// Preview Window Titlebar
-							.child(
-								div()
-									.h(px(38.0))
-									.px_4()
-									.border_b_1()
-									.border_color(rgb(0x2c3040))
-									.flex()
-									.items_center()
-									.justify_between()
-									.child(
-										div()
-											.text_xs()
-											.font_weight(FontWeight::SEMIBOLD)
-											.text_color(card_fg)
-											.child(window_title),
-									)
-									.child(
-										div()
-											.px_2()
-											.py_1()
-											.rounded_sm()
-											.bg(rgb(accent_rgb))
-											.text_xs()
-											.text_color(rgb(0xffffff))
-											.child(preview_state.clone()),
-									),
-							)
-							// Preview Body
-							.child(
-								div()
-									.flex_1()
-									.p_5()
-									.flex()
-									.flex_col()
-									.justify_center()
-									.gap_3()
-									.child(
-										div()
-											.text_lg()
-											.font_weight(FontWeight::BOLD)
-											.text_color(card_fg)
-											.child(match preview_state.as_str() {
-												"password_prompt" => "Unlock Encrypted Installer".to_string(),
-												"extracting_files" => "Extracting Application Files...".to_string(),
-												"finished" => "Installation Complete".to_string(),
-												_ => welcome_heading,
-											}),
-									)
-									.child(
-										div()
-											.text_xs()
-											.text_color(sub_fg)
-											.child(match preview_state.as_str() {
-												"password_prompt" => "Enter passphrase or Recovery Key to unlock payload.",
-												"extracting_files" => "Same-volume atomic staging + WASM hook verification.",
-												"finished" => "White-labeled installation verified and committed.",
-												_ => "Ready to install with rollback protection.",
-											}),
-									)
-									// Animated progress bar powered by wl_animate
-									.child(
-										div()
-											.w_full()
-											.h(px(10.0))
-											.rounded_full()
-											.bg(rgb(0x2b2e3b))
-											.overflow_hidden()
-											.child(
-												div()
-													.h_full()
-													.w(px(3.8 * progress_pct))
-													.rounded_full()
-													.bg(rgb(accent_rgb)),
-											),
-									),
-							)
-							// Preview Footer
-							.child(
-								div()
-									.h(px(46.0))
-									.px_4()
-									.border_t_1()
-									.border_color(rgb(0x2c3040))
-									.flex()
-									.items_center()
-									.justify_between()
-									.child(
-										div()
-											.text_xs()
-											.text_color(sub_fg)
-											.child(format!("wl_animate progress: {:.0}%", progress_pct)),
-									)
-									.child(
-										div()
-											.px_4()
-											.py_1()
-											.rounded_sm()
-											.bg(rgb(accent_rgb))
-											.text_xs()
-											.font_weight(FontWeight::SEMIBOLD)
-											.text_color(rgb(0xffffff))
-											.child(if preview_state == "finished" { "Finish" } else { "Install" }),
-									),
-							),
-					),
-			)
-	}
-
-	fn render_tab_scripts_security(
+	fn render_tab_security_signing_updater(
 		&self,
-		analysis: &px_analyzer::ProjectAnalysis,
-		draft: &crate::state::ProjectConfigDraft,
+		draft: &ProjectConfigDraft,
 		cx: &mut Context<Self>,
 	) -> impl IntoElement {
-		let spx_files: Vec<_> = std::fs::read_dir(&analysis.root_dir)
-			.ok()
-			.into_iter()
-			.flatten()
-			.flatten()
-			.filter(|e| e.path().extension().is_some_and(|x| x == "px" || x == "s"))
-			.map(|e| e.path())
-			.collect();
-		let setup_spx = analysis.root_dir.join("setup.s.px");
-		let spx_audit = if setup_spx.is_file() {
-			match px_script::compile_spx_file(&setup_spx) {
-				Ok(compiled) => format!(
-					"setup.s.px compiled to {} bytes WASM · Capabilities: [{}]",
-					compiled.wasm_bytes.len(),
-					compiled.capabilities.join(", ")
-				),
-				Err(e) => format!("setup.s.px error: {e}"),
-			}
-		} else {
-			format!("No setup.s.px present ({} .px files in root).", spx_files.len())
-		};
-
 		div()
 			.flex()
 			.flex_col()
 			.gap_4()
-			.child(
-				section_card("WASM Hook Scripting (.s.px)").child(
-					div()
-						.text_xs()
-						.text_color(rgb(0xc8cddb))
-						.child(spx_audit),
-				),
-			)
+			// Multi-Slot AEAD Password Sealing
 			.child(
 				section_card("Multi-Slot AEAD Password Sealing (Argon2id + XChaCha20-Poly1305)").child(
 					div()
@@ -1134,8 +921,9 @@ impl PackageXStudio {
 						.child(
 							div()
 								.flex()
+								.flex_wrap()
 								.items_center()
-								.gap_3()
+								.gap_2()
 								.child(
 									div()
 										.id("sec-toggle-seal")
@@ -1157,7 +945,7 @@ impl PackageXStudio {
 											"Password Sealing: DISABLED"
 										}),
 								)
-								.children(["key", "x25519"].into_iter().map(|rm| {
+								.children(["none", "key", "pubkey"].into_iter().map(|rm| {
 									let on = draft.recovery_mode == rm;
 									div()
 										.id(ElementId::Name(SharedString::from(format!("rec-{rm}"))))
@@ -1176,23 +964,134 @@ impl PackageXStudio {
 										.child(format!("Recovery: {rm}"))
 								})),
 						)
-						.child(
+						.child(self.editable_row("Recovery Pubkey", &draft.recovery_pubkey, ActiveField::SecurityRecoveryPubkey, cx))
+						.child(self.editable_row("Helpdesk Contact", &draft.recovery_contact, ActiveField::SecurityRecoveryContact, cx)),
+				),
+			)
+			// Signing section
+			.child(
+				section_card("Authenticode, Notarization & GPG Signing ([signing])").child(
+					div()
+						.flex()
+						.flex_wrap()
+						.items_center()
+						.gap_2()
+						.child(div().text_xs().text_color(rgb(0x9ca3b8)).child("Windows:"))
+						.children(["none", "local-ca", "signtool", "osslsigncode", "azure-trusted-signing"].into_iter().map(|sw| {
+							let on = draft.sign_windows == sw;
 							div()
-								.id("sec-save-btn")
-								.w(px(180.0))
-								.px_3()
-								.py_2()
+								.id(ElementId::Name(SharedString::from(format!("sw-{sw}"))))
+								.px_2()
+								.py_1()
 								.rounded_sm()
-								.bg(rgb(0xe05a47))
+								.bg(if on { rgb(0xe05a47) } else { rgb(0x232632) })
 								.cursor_pointer()
 								.text_xs()
-								.font_weight(FontWeight::SEMIBOLD)
-								.text_color(rgb(0xffffff))
-								.on_click(cx.listener(|this, _, _, cx| {
-									this.save_active_provider_config();
+								.on_click(cx.listener(move |this, _, _, cx| {
+									if let Some(d) = &mut this.config_draft {
+										d.sign_windows = sw.to_string();
+									}
 									cx.notify();
 								}))
-								.child("Save Security to app.px"),
+								.child(sw)
+						}))
+						.child(
+							div()
+								.id("sig-mac")
+								.px_2()
+								.py_1()
+								.rounded_sm()
+								.bg(if draft.sign_macos_notarize { rgb(0x28382c) } else { rgb(0x232632) })
+								.cursor_pointer()
+								.text_xs()
+								.on_click(cx.listener(|this, _, _, cx| {
+									if let Some(d) = &mut this.config_draft {
+										d.sign_macos_notarize = !d.sign_macos_notarize;
+									}
+									cx.notify();
+								}))
+								.child(if draft.sign_macos_notarize { "macOS Notarize: ON" } else { "macOS Notarize: OFF" }),
+						)
+						.child(
+							div()
+								.id("sig-lin")
+								.px_2()
+								.py_1()
+								.rounded_sm()
+								.bg(if draft.sign_linux_gpg { rgb(0x28382c) } else { rgb(0x232632) })
+								.cursor_pointer()
+								.text_xs()
+								.on_click(cx.listener(|this, _, _, cx| {
+									if let Some(d) = &mut this.config_draft {
+										d.sign_linux_gpg = !d.sign_linux_gpg;
+									}
+									cx.notify();
+								}))
+								.child(if draft.sign_linux_gpg { "Linux GPG: ON" } else { "Linux GPG: OFF" }),
+						),
+				),
+			)
+			// Updater section
+			.child(
+				section_card("Signed Auto-Updater & zstd Delta Patching ([updater])").child(
+					div()
+						.flex()
+						.flex_col()
+						.gap_2()
+						.child(
+							div()
+								.flex()
+								.items_center()
+								.gap_3()
+								.child(
+									div()
+										.id("upd-toggle")
+										.px_3()
+										.py_1()
+										.rounded_sm()
+										.bg(if draft.updater_enabled { rgb(0xe05a47) } else { rgb(0x252834) })
+										.cursor_pointer()
+										.text_xs()
+										.on_click(cx.listener(|this, _, _, cx| {
+											if let Some(d) = &mut this.config_draft {
+												d.updater_enabled = !d.updater_enabled;
+											}
+											cx.notify();
+										}))
+										.child(if draft.updater_enabled { "Auto-Updater: ENABLED" } else { "Auto-Updater: DISABLED" }),
+								)
+								.child(
+									div()
+										.text_xs()
+										.text_color(rgb(0x9ca3b8))
+										.child(format!("Delta: {} · Interval: {}h", draft.updater_delta_patching, draft.updater_interval_hours)),
+								),
+						)
+						.child(self.editable_row("Feed URL", &draft.updater_feed_url, ActiveField::UpdaterFeedUrl, cx))
+						.child(self.editable_row("Version JSONPath", &draft.updater_version_path, ActiveField::UpdaterVersionPath, cx))
+						.child(self.editable_row("URL JSONPath", &draft.updater_download_url_path, ActiveField::UpdaterDownloadUrlPath, cx))
+						.child(self.editable_row("SHA-256 JSONPath", &draft.updater_sha256_path, ActiveField::UpdaterSha256Path, cx))
+						.child(
+							div()
+								.pt_2()
+								.child(
+									div()
+										.id("sec-save-btn")
+										.w(px(210.0))
+										.px_3()
+										.py_2()
+										.rounded_sm()
+										.bg(rgb(0xe05a47))
+										.cursor_pointer()
+										.text_xs()
+										.font_weight(FontWeight::SEMIBOLD)
+										.text_color(rgb(0xffffff))
+										.on_click(cx.listener(|this, _, _, cx| {
+											this.save_active_provider_config();
+											cx.notify();
+										}))
+										.child("Save Security, Signing & Updater"),
+								),
 						),
 				),
 			)
@@ -1200,8 +1099,8 @@ impl PackageXStudio {
 
 	fn render_tab_build_sandbox(
 		&self,
-		analysis: &px_analyzer::ProjectAnalysis,
-		draft: &crate::state::ProjectConfigDraft,
+		analysis: &ProjectAnalysis,
+		draft: &ProjectConfigDraft,
 		cx: &mut Context<Self>,
 	) -> impl IntoElement {
 		let logs = self.build_logs.clone();
@@ -1212,7 +1111,7 @@ impl PackageXStudio {
 			.flex_col()
 			.gap_4()
 			.child(
-				section_card("Build, Check & Sandbox Test Actions").child(
+				section_card("Build, Inspect (-packagex-detail), Dry-Run & Desktop Sandbox").child(
 					div()
 						.flex()
 						.flex_wrap()
@@ -1249,7 +1148,24 @@ impl PackageXStudio {
 									this.run_build_installer();
 									cx.notify();
 								}))
-								.child(format!("Build ({})", draft.selected_provider.label())),
+								.child(format!("Build Targets ({})", draft.targets.join(", "))),
+						)
+						.child(
+							div()
+								.id("bld-inspect-btn")
+								.px_3()
+								.py_2()
+								.rounded_sm()
+								.bg(rgb(0x283244))
+								.hover(|s| s.bg(rgb(0x36445c)))
+								.cursor_pointer()
+								.text_xs()
+								.text_color(rgb(0x8ec5ff))
+								.on_click(cx.listener(|this, _, _, cx| {
+									this.run_inspect_built_installer();
+									cx.notify();
+								}))
+								.child("Inspect (-packagex-detail)"),
 						)
 						.child(
 							div()
@@ -1279,10 +1195,10 @@ impl PackageXStudio {
 				),
 			)
 			.child(
-				section_card("Console Output").child(
+				section_card("Console & Inspection Output").child(
 					div()
 						.id("bld-log-scroll")
-						.h(px(320.0))
+						.h(px(340.0))
 						.overflow_y_scroll()
 						.p_3()
 						.rounded_sm()
@@ -1302,7 +1218,9 @@ impl PackageXStudio {
 			)
 	}
 
-	fn editable_row(
+	/// Reusable QoL text row supporting caret placement, `Ctrl+A` select-all highlighting,
+	/// `Ctrl+C`/`X`/`V` clipboard, word jumps, and double-click-to-select-all.
+	pub(crate) fn editable_row(
 		&self,
 		label: &str,
 		value: &str,
@@ -1314,10 +1232,10 @@ impl PackageXStudio {
 		div()
 			.flex()
 			.items_center()
-			.gap_3()
+			.gap_2()
 			.child(
 				div()
-					.w(px(120.0))
+					.w(px(116.0))
 					.text_xs()
 					.text_color(rgb(0x9ca3b8))
 					.child(label.to_string()),
@@ -1326,7 +1244,7 @@ impl PackageXStudio {
 				div()
 					.id(ElementId::Name(SharedString::from(id_str)))
 					.flex_1()
-					.px_3()
+					.px_2()
 					.py_1()
 					.rounded_sm()
 					.bg(rgb(0x111218))
@@ -1334,22 +1252,26 @@ impl PackageXStudio {
 					.border_color(if focused { rgb(0xe05a47) } else { rgb(0x2b2e3c) })
 					.cursor_text()
 					.text_xs()
-					.text_color(rgb(0xe8ebf4))
-					.on_click(cx.listener(move |this, _, window, cx| {
-						this.active_field = Some(field);
-						window.focus(&this.focus_handle, cx);
-						cx.notify();
+					.on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
+						let clicks = match ev {
+							ClickEvent::Mouse(m) => m.down.click_count,
+							_ => 1,
+						};
+						this.focus_field(field, window, cx, clicks >= 2);
 					}))
-					.child(if focused {
-						format!("{value}|")
-					} else {
-						value.to_string()
-					}),
+					.child(render_single_line_text(
+						value,
+						"...",
+						&self.text_edit,
+						focused,
+						0xe8ebf4,
+						0x6e7487,
+					)),
 			)
 	}
 }
 
-fn section_card(title: &str) -> gpui::Div {
+pub fn section_card(title: &str) -> gpui::Div {
 	div()
 		.p_4()
 		.rounded_md()

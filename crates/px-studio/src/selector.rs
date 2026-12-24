@@ -1,10 +1,11 @@
 //! Part 1 of PackageX Studio: DaVinci Resolve-inspired Project Selector launcher.
 //! Features top source tabs (`Local` / `Recent` / `Templates`), centered title,
-//! search/sort/view controls, `16:9` project cards with coral selection borders,
-//! warning badges, a `+` New Project card triggering "Where is your Project?",
-//! and bottom `Export` / `Import` / `New Project` / `Open` actions.
+//! search/view controls with QoL text editing (`Ctrl+A/C/X/V`), `16:9` project cards
+//! with coral selection borders, warning badges, a `+` card opening the separate
+//! File Manager window, and production project store visibility.
 
-use crate::state::{ActiveField, LauncherTab, ProjectCardEntry};
+use crate::state::{studio_store_path, ActiveField, LauncherTab, ProjectCardEntry};
+use crate::text_edit::render_single_line_text;
 use crate::PackageXStudio;
 use gpui::{
 	div, prelude::*, px, rgb, ClickEvent, Context, ElementId, FontWeight, SharedString, Window,
@@ -42,6 +43,7 @@ impl PackageXStudio {
 		let selected_idx = self.selected_project_idx;
 		let can_open = selected_idx.is_some_and(|i| i < self.projects.len());
 		let grid_mode = self.selector_grid_view;
+		let store_display = studio_store_path().display().to_string();
 
 		div()
 			.flex()
@@ -49,7 +51,7 @@ impl PackageXStudio {
 			.size_full()
 			.bg(rgb(0x1e1f26))
 			.text_color(rgb(0xe8eaf0))
-			// Top header bar (matches DaVinci Resolve 18.6 launcher bar)
+			// Top header bar
 			.child(
 				div()
 					.h(px(44.0))
@@ -60,7 +62,6 @@ impl PackageXStudio {
 					.flex()
 					.items_center()
 					.justify_between()
-					// Top-left tabs: Local | Recent | Templates
 					.child(
 						div()
 							.flex()
@@ -70,7 +71,6 @@ impl PackageXStudio {
 							.child(self.launcher_tab_btn("tab-recent", "Recent", LauncherTab::Recent, cx))
 							.child(self.launcher_tab_btn("tab-templates", "Templates", LauncherTab::Templates, cx)),
 					)
-					// Centered Studio title
 					.child(
 						div()
 							.flex()
@@ -95,7 +95,6 @@ impl PackageXStudio {
 									.child("PackageX Studio 2.4"),
 							),
 					)
-					// Right status summary
 					.child(
 						div()
 							.text_xs()
@@ -103,7 +102,7 @@ impl PackageXStudio {
 							.child(format!("{} project(s)", self.projects.len())),
 					),
 			)
-			// Sub-toolbar: Projects label + New Project + Grid/List + Search
+			// Sub-toolbar: Projects label + Pick Folder (Separate Window) + Grid/List + Search
 			.child(
 				div()
 					.h(px(42.0))
@@ -118,13 +117,19 @@ impl PackageXStudio {
 						div()
 							.flex()
 							.items_center()
-							.gap_2()
+							.gap_3()
 							.child(
 								div()
 									.text_sm()
 									.font_weight(FontWeight::MEDIUM)
 									.text_color(rgb(0xc8cddb))
 									.child("Projects"),
+							)
+							.child(
+								div()
+									.text_xs()
+									.text_color(rgb(0x70778c))
+									.child(format!("Registry: {store_display}")),
 							),
 					)
 					.child(
@@ -144,10 +149,9 @@ impl PackageXStudio {
 									.text_xs()
 									.text_color(rgb(0xe8ebf4))
 									.on_click(cx.listener(|this, _, _, cx| {
-										this.open_file_manager();
-										cx.notify();
+										this.open_file_manager(cx);
 									}))
-									.child("+ Pick Folder"),
+									.child("+ Pick Folder (New Window)"),
 							)
 							.child(
 								div()
@@ -169,7 +173,7 @@ impl PackageXStudio {
 							.child(
 								div()
 									.id("sel-search-box")
-									.w(px(200.0))
+									.w(px(210.0))
 									.px_3()
 									.py_1()
 									.rounded_sm()
@@ -178,27 +182,21 @@ impl PackageXStudio {
 									.border_color(if search_focused { rgb(0xe05a47) } else { rgb(0x2c303e) })
 									.cursor_text()
 									.text_xs()
-									.text_color(if self.project_search.is_empty() {
-										rgb(0x6e7487)
-									} else {
-										rgb(0xe6e9f2)
-									})
-									.on_click(cx.listener(|this, _, window, cx| {
-										this.active_field = Some(ActiveField::SearchProjects);
-										window.focus(&this.focus_handle, cx);
-										cx.notify();
+									.on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
+										let clicks = match ev {
+											ClickEvent::Mouse(m) => m.down.click_count,
+											_ => 1,
+										};
+										this.focus_field(ActiveField::SearchProjects, window, cx, clicks >= 2);
 									}))
-									.child(if self.project_search.is_empty() {
-										if search_focused {
-											"|".to_string()
-										} else {
-											"Search projects...".to_string()
-										}
-									} else if search_focused {
-										format!("{}|", self.project_search)
-									} else {
-										self.project_search.clone()
-									}),
+									.child(render_single_line_text(
+										&self.project_search,
+										"Search projects...",
+										&self.text_edit,
+										search_focused,
+										0xe6e9f2,
+										0x6e7487,
+									)),
 							),
 					),
 			)
@@ -225,8 +223,7 @@ impl PackageXStudio {
 									.gap_2()
 									.cursor_pointer()
 									.on_click(cx.listener(|this, _, _, cx| {
-										this.open_file_manager();
-										cx.notify();
+										this.open_file_manager(cx);
 									}))
 									.child(
 										div()
@@ -283,7 +280,7 @@ impl PackageXStudio {
 										};
 										this.selected_project_idx = Some(idx);
 										if clicks >= 2 {
-											this.open_project_folder(&folder);
+											this.begin_analyzing_folder(folder.clone(), cx);
 										}
 										cx.notify();
 									}))
@@ -392,7 +389,7 @@ impl PackageXStudio {
 										};
 										this.selected_project_idx = Some(idx);
 										if clicks >= 2 {
-											this.open_project_folder(&folder);
+											this.begin_analyzing_folder(folder.clone(), cx);
 										}
 										cx.notify();
 									}))
@@ -424,7 +421,7 @@ impl PackageXStudio {
 							}))
 					}),
 			)
-			// Bottom bar (matches DaVinci Resolve Export / Import / New Project / Open)
+			// Bottom bar
 			.child(
 				div()
 					.h(px(54.0))
@@ -453,8 +450,7 @@ impl PackageXStudio {
 									.text_xs()
 									.text_color(rgb(0xd4d8e4))
 									.on_click(cx.listener(|this, _, _, cx| {
-										this.open_file_manager();
-										cx.notify();
+										this.open_file_manager(cx);
 									}))
 									.child("Import Folder"),
 							)
@@ -485,8 +481,7 @@ impl PackageXStudio {
 									.text_xs()
 									.text_color(rgb(0xe4e7f0))
 									.on_click(cx.listener(|this, _, _, cx| {
-										this.open_file_manager();
-										cx.notify();
+										this.open_file_manager(cx);
 									}))
 									.child("New Project"),
 							)
@@ -504,8 +499,7 @@ impl PackageXStudio {
 									.on_click(cx.listener(|this, _, _, cx| {
 										if let Some(i) = this.selected_project_idx {
 											if let Some(card) = this.projects.get(i).cloned() {
-												this.open_project_folder(&card.folder_path);
-												cx.notify();
+												this.begin_analyzing_folder(card.folder_path, cx);
 											}
 										}
 									}))

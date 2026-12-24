@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
+hex.workspace = true
 px-analyzer = { path = "../px-analyzer" }
 px-assembler = { path = "../px-assembler" }
 px-runtime = { path = "../px-runtime" }
@@ -19,4 +20,5 @@ px-spec = { path = "../px-spec" }
 px-ui-compiler = { path = "../px-ui-compiler" }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 wl_animate = { git = "https://github.com/Kate-alt-69/WinLook.git", branch = "main" }

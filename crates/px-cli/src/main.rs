@@ -828,7 +828,7 @@ fn cmd_analyze(dir: &Path, json: bool) {
 				return;
 			}
 			println!(
-				"Project Analysis: {} ({})\n  Root      : {}\n  Stack     : {}\n  Frameworks: {}\n  Git       : {}\n  Caches    : {}\n  Binaries  : {}\n  Installers: {}\n  UI Code   : {}\n  Source    : {}",
+				"Project Analysis: {} ({})\n  Root      : {}\n  Stack     : {}\n  Frameworks: {}\n  Git       : {}\n  Caches    : {}\n  Binaries  : {}\n  Scripts   : {}\n  Installers: {}\n  UI Code   : {}\n  Source    : {}",
 				report.project_name,
 				report.version,
 				report.root_dir.display(),
@@ -849,6 +849,7 @@ fn cmd_analyze(dir: &Path, json: bool) {
 				},
 				report.cache_dirs.len(),
 				report.binaries.len(),
+				report.scripts.len(),
 				report.existing_installers.len(),
 				if report.has_ui_code { "yes" } else { "no" },
 				report.recommended_source_dir,

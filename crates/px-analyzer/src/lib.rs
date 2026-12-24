@@ -135,6 +135,30 @@ pub struct ProviderToolStatus {
 	pub detected_path: Option<String>,
 }
 
+/// Remote or local script discovered inside the project directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DetectedScript {
+	pub relative_path: String,
+	pub abs_path: PathBuf,
+	pub stem: String,
+	pub extension: String,
+	pub language: String,
+	pub target_os_hint: String,
+	pub size_bytes: u64,
+	pub line_count: usize,
+	pub preview: String,
+}
+
+/// Real-time progress update emitted while analyzing a project folder.
+#[derive(Debug, Clone)]
+pub struct AnalysisProgress {
+	pub stage_index: usize,
+	pub total_stages: usize,
+	pub percent: u32,
+	pub stage_title: String,
+	pub detail: String,
+}
+
 /// Complete analysis result for a project directory selected in Studio or CLI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectAnalysis {
@@ -147,6 +171,10 @@ pub struct ProjectAnalysis {
 	pub git: GitInfo,
 	pub cache_dirs: Vec<CacheDirInfo>,
 	pub binaries: Vec<BinaryInspection>,
+	#[serde(default)]
+	pub scripts: Vec<DetectedScript>,
+	#[serde(default)]
+	pub script_gaps: Vec<String>,
 	pub existing_installers: Vec<ExistingInstaller>,
 	pub provider_tools: Vec<ProviderToolStatus>,
 	pub recommended_source_dir: String,
@@ -155,20 +183,62 @@ pub struct ProjectAnalysis {
 	pub notes: Vec<String>,
 }
 
+/// Strips Windows `\\?\` UNC verbatim prefix returned by `fs::canonicalize` for clean display.
+pub fn normalize_display_path(path: PathBuf) -> PathBuf {
+	#[cfg(windows)]
+	{
+		let s = path.to_string_lossy();
+		if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+			return PathBuf::from(format!(r"\\{stripped}"));
+		}
+		if let Some(stripped) = s.strip_prefix(r"\\?\") {
+			return PathBuf::from(stripped);
+		}
+	}
+	path
+}
+
 /// Analyzes a project folder for Git metadata, languages, build/cache folders,
-/// compiled PE/ELF/Mach-O binaries + UI imports, and existing installer definitions.
+/// compiled PE/ELF/Mach-O binaries + UI imports, scripts, and existing installer definitions.
 pub fn analyze_project(root_dir: &Path) -> Result<ProjectAnalysis, String> {
+	analyze_project_with_progress(root_dir, |_| {})
+}
+
+/// Runs project analysis step-by-step while reporting stage progress to the Analyzing window.
+pub fn analyze_project_with_progress<F: FnMut(AnalysisProgress)>(
+	root_dir: &Path,
+	mut on_progress: F,
+) -> Result<ProjectAnalysis, String> {
 	if !root_dir.is_dir() {
 		return Err(format!("Project path '{}' is not a directory", root_dir.display()));
 	}
-	let canonical = fs::canonicalize(root_dir).unwrap_or_else(|_| root_dir.to_path_buf());
+	let canonical = normalize_display_path(
+		fs::canonicalize(root_dir).unwrap_or_else(|_| root_dir.to_path_buf()),
+	);
 	let folder_name = canonical
 		.file_name()
 		.map(|n| n.to_string_lossy().to_string())
 		.filter(|s| !s.is_empty())
 		.unwrap_or_else(|| "Untitled Project".to_string());
 
+	let total_stages = 6;
+
+	on_progress(AnalysisProgress {
+		stage_index: 1,
+		total_stages,
+		percent: 15,
+		stage_title: "Inspecting Git repository".to_string(),
+		detail: format!("Checking .git/ metadata in {}", canonical.display()),
+	});
 	let git = inspect_git_dir(&canonical);
+
+	on_progress(AnalysisProgress {
+		stage_index: 2,
+		total_stages,
+		percent: 32,
+		stage_title: "Detecting language stack & frameworks".to_string(),
+		detail: "Reading Cargo.toml, package.json, CMakeLists, .csproj, go.mod...".to_string(),
+	});
 	let (tech_stack, mut project_name, version, mut frameworks, mut notes) =
 		detect_stack_and_metadata(&canonical, &folder_name);
 
@@ -176,7 +246,22 @@ pub fn analyze_project(root_dir: &Path) -> Result<ProjectAnalysis, String> {
 		project_name = folder_name.clone();
 	}
 
+	on_progress(AnalysisProgress {
+		stage_index: 3,
+		total_stages,
+		percent: 50,
+		stage_title: "Scanning build & cache directories".to_string(),
+		detail: "Checking target/, dist/, build/, out/, .next/, resources/...".to_string(),
+	});
 	let mut cache_dirs = scan_cache_directories(&canonical);
+
+	on_progress(AnalysisProgress {
+		stage_index: 4,
+		total_stages,
+		percent: 72,
+		stage_title: "Inspecting compiled binaries (goblin PE/ELF/Mach-O)".to_string(),
+		detail: format!("Inspecting binaries across {} cache dir(s)...", cache_dirs.len()),
+	});
 	let binaries = scan_and_inspect_binaries(&canonical, &cache_dirs);
 
 	// Mark cache directories that contain discovered executable binaries.
@@ -208,6 +293,22 @@ pub fn analyze_project(root_dir: &Path) -> Result<ProjectAnalysis, String> {
 		}
 	}
 
+	on_progress(AnalysisProgress {
+		stage_index: 5,
+		total_stages,
+		percent: 88,
+		stage_title: "Scanning project scripts & OS script parity".to_string(),
+		detail: "Looking for .s.px, .ps1, .sh, .bat, .cmd, .py scripts...".to_string(),
+	});
+	let (scripts, script_gaps) = scan_project_scripts(&canonical);
+
+	on_progress(AnalysisProgress {
+		stage_index: 6,
+		total_stages,
+		percent: 100,
+		stage_title: "Detecting installer configs & host provider tools".to_string(),
+		detail: "Scanning .px, .nsi, .iss, .wxs, .mpdev and local SDK/CLI tools...".to_string(),
+	});
 	let existing_installers = detect_existing_installers(&canonical);
 	let provider_tools = detect_provider_tools();
 
@@ -237,6 +338,9 @@ pub fn analyze_project(root_dir: &Path) -> Result<ProjectAnalysis, String> {
 	if existing_installers.is_empty() {
 		notes.push("No existing installer config (.px, .nsi, .iss, .wxs, .mpdev) detected yet.".to_string());
 	}
+	for gap in &script_gaps {
+		notes.push(gap.clone());
+	}
 
 	Ok(ProjectAnalysis {
 		root_dir: canonical,
@@ -248,6 +352,8 @@ pub fn analyze_project(root_dir: &Path) -> Result<ProjectAnalysis, String> {
 		git,
 		cache_dirs,
 		binaries,
+		scripts,
+		script_gaps,
 		existing_installers,
 		provider_tools,
 		recommended_source_dir,
@@ -1026,12 +1132,216 @@ pub fn scaffold_provider_config(
 	}
 }
 
+/// Scans project directory for installer/hook/setup scripts (`.s.px`, `.ps1`, `.sh`, `.bat`, `.py`, etc.)
+/// and identifies cross-OS coverage gaps (e.g., Windows `.ps1` without a Linux/macOS `.sh` counterpart).
+pub fn scan_project_scripts(root: &Path) -> (Vec<DetectedScript>, Vec<String>) {
+	let mut scripts = Vec::new();
+	for entry in WalkDir::new(root)
+		.max_depth(4)
+		.into_iter()
+		.filter_entry(|e| {
+			let n = e.file_name().to_string_lossy();
+			!matches!(
+				n.as_ref(),
+				".git" | "target" | "node_modules" | ".px-build" | "dist-installers"
+			)
+		})
+		.filter_map(Result::ok)
+	{
+		if !entry.file_type().is_file() {
+			continue;
+		}
+		let path = entry.path();
+		let fname = entry.file_name().to_string_lossy().to_string();
+		let lower = fname.to_ascii_lowercase();
+
+		let (ext, language, os_hint) = if lower.ends_with(".s.px") {
+			("s.px", "PackageX WASM Hook", "cross-os")
+		} else {
+			let e = path
+				.extension()
+				.and_then(|x| x.to_str())
+				.map(|s| s.to_ascii_lowercase())
+				.unwrap_or_default();
+			match e.as_str() {
+				"ps1" => ("ps1", "PowerShell", "windows"),
+				"psm1" => ("psm1", "PowerShell Module", "windows"),
+				"bat" | "cmd" => ("bat", "Windows Batch", "windows"),
+				"sh" | "bash" => ("sh", "POSIX Shell", "linux/macos"),
+				"zsh" => ("zsh", "Zsh Shell", "macos/linux"),
+				"command" => ("command", "macOS Command", "macos"),
+				"py" => ("py", "Python", "cross-os"),
+				"lua" => ("lua", "Lua", "cross-os"),
+				"rb" => ("rb", "Ruby", "cross-os"),
+				_ => continue,
+			}
+		};
+
+		let stem = if ext == "s.px" {
+			fname.strip_suffix(".s.px").unwrap_or(&fname).to_string()
+		} else {
+			path.file_stem()
+				.map(|s| s.to_string_lossy().to_string())
+				.unwrap_or_else(|| fname.clone())
+		};
+
+		let rel = path
+			.strip_prefix(root)
+			.unwrap_or(path)
+			.to_string_lossy()
+			.replace('\\', "/");
+		let raw = fs::read_to_string(path).unwrap_or_default();
+		let size_bytes = fs::metadata(path).map(|m| m.len()).unwrap_or(raw.len() as u64);
+		let line_count = raw.lines().count();
+		let preview = raw
+			.lines()
+			.take(6)
+			.collect::<Vec<_>>()
+			.join("\n");
+
+		scripts.push(DetectedScript {
+			relative_path: rel,
+			abs_path: path.to_path_buf(),
+			stem,
+			extension: ext.to_string(),
+			language: language.to_string(),
+			target_os_hint: os_hint.to_string(),
+			size_bytes,
+			line_count,
+			preview,
+		});
+	}
+
+	scripts.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+
+	// Flag cross-OS gaps when a Windows-only script (e.g. `.ps1`) has no `.sh` or `.s.px` counterpart.
+	let mut gaps = Vec::new();
+	let has_any_sh = scripts
+		.iter()
+		.any(|s| matches!(s.extension.as_str(), "sh" | "zsh" | "s.px"));
+	let has_any_win = scripts
+		.iter()
+		.any(|s| matches!(s.extension.as_str(), "ps1" | "bat" | "s.px"));
+
+	for sc in &scripts {
+		if matches!(sc.extension.as_str(), "ps1" | "bat") && !has_any_sh {
+			gaps.push(format!(
+				"Script '{}' targets Windows only — configure/generate a '.sh' counterpart for Linux/macOS or convert to '.s.px' (WASM).",
+				sc.relative_path
+			));
+		} else if matches!(sc.extension.as_str(), "sh" | "zsh") && !has_any_win {
+			gaps.push(format!(
+				"Script '{}' targets Linux/macOS only — configure/generate a '.ps1' counterpart for Windows or convert to '.s.px' (WASM).",
+				sc.relative_path
+			));
+		}
+	}
+
+	(scripts, gaps)
+}
+
+/// Converts a Windows `.ps1` script into a POSIX `.sh` counterpart for Linux/macOS packaging.
+pub fn translate_ps1_to_sh(ps1_src: &str, app_name: &str) -> String {
+	let mut out = String::from("#!/usr/bin/env sh\n");
+	out.push_str(&format!("# Auto-generated by PackageX Studio for {app_name}\n"));
+	out.push_str("set -eu\n\n");
+
+	for line in ps1_src.lines() {
+		let t = line.trim();
+		if t.is_empty() {
+			out.push('\n');
+			continue;
+		}
+		if t.starts_with('#') {
+			out.push_str(t);
+			out.push('\n');
+			continue;
+		}
+		let low = t.to_ascii_lowercase();
+		if let Some(rest) = t.strip_prefix("Write-Host").or_else(|| t.strip_prefix("Write-Output")) {
+			let msg = rest.trim().trim_matches('"').trim_matches('\'');
+			out.push_str(&format!("echo \"{msg}\"\n"));
+		} else if low.contains("new-item") && low.contains("directory") {
+			out.push_str("# Converted mkdir step from PowerShell New-Item:\n");
+			out.push_str("mkdir -p \"${PACKX_INSTDIR:-$HOME/.local/share/app}\"\n");
+		} else if low.contains("invoke-webrequest") || low.contains("iwr ") {
+			out.push_str("# Converted download step from PowerShell Invoke-WebRequest:\n");
+			out.push_str(&format!("# Original: {t}\n# curl -fsSL <URL> -o <OUT>\n"));
+		} else if low.contains("$env:path") {
+			out.push_str("# PATH update mapped to POSIX profile / $instdir$/bin\n");
+			out.push_str("export PATH=\"${PACKX_INSTDIR:-$HOME/.local/share}/bin:$PATH\"\n");
+		} else {
+			out.push_str(&format!("# TODO(translate from .ps1): {t}\n"));
+		}
+	}
+	out
+}
+
+/// Converts a POSIX `.sh` script into a Windows `.ps1` counterpart.
+pub fn translate_sh_to_ps1(sh_src: &str, app_name: &str) -> String {
+	let mut out = format!("# Auto-generated by PackageX Studio for {app_name}\n$ErrorActionPreference = \"Stop\"\n\n");
+	for line in sh_src.lines() {
+		let t = line.trim();
+		if t.is_empty() || t.starts_with("#!") {
+			continue;
+		}
+		if t.starts_with('#') {
+			out.push_str(t);
+			out.push('\n');
+			continue;
+		}
+		if let Some(rest) = t.strip_prefix("echo ") {
+			let msg = rest.trim().trim_matches('"').trim_matches('\'');
+			out.push_str(&format!("Write-Host \"{msg}\"\n"));
+		} else if t.starts_with("mkdir -p ") {
+			let dir = t.trim_start_matches("mkdir -p ").trim();
+			out.push_str(&format!("New-Item -ItemType Directory -Force -Path {dir} | Out-Null\n"));
+		} else {
+			out.push_str(&format!("# TODO(translate from .sh): {t}\n"));
+		}
+	}
+	out
+}
+
+/// Converts an OS script (`.ps1` / `.sh` / downloaded script) into a sandboxed `.s.px` WASM hook.
+pub fn translate_script_to_spx(src: &str, app_name: &str, source_label: &str) -> String {
+	let mut body = String::from("def main():\n");
+	body.push_str("\tos = packx.os.name()\n");
+	body.push_str(&format!(
+		"\tpackx.log.info(\"Running {app_name} setup from {source_label} on {{os}}\")\n"
+	));
+	body.push_str("\tpackx.ui.set_progress(65, \"Executing PackageX hook step\")\n");
+	body.push_str("\tpackx.fs.ensure_dir(\"$instdir$/bin\")\n");
+
+	let low = src.to_ascii_lowercase();
+	if low.contains("path") || low.contains("export path") || low.contains("$env:path") {
+		body.push_str("\tpackx.env.add_path(\"$instdir$/bin\")\n");
+	}
+	for line in src.lines().take(24) {
+		let t = line.trim();
+		if t.starts_with("Write-Host ") || t.starts_with("echo ") {
+			let msg = t
+				.trim_start_matches("Write-Host ")
+				.trim_start_matches("echo ")
+				.trim()
+				.trim_matches('"')
+				.trim_matches('\'')
+				.replace('"', "'");
+			if !msg.is_empty() {
+				body.push_str(&format!("\tpackx.log.info(\"{msg}\")\n"));
+			}
+		}
+	}
+	body.push_str("\tpackx.ui.set_progress(100, \"Hook step complete\")\n");
+	body
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
 
 	#[test]
-	fn analyzes_git_rust_cache_and_nsis_project() {
+	fn analyzes_git_rust_cache_scripts_and_nsis_project() {
 		let tmp = std::env::temp_dir().join(format!("px-analyzer-test-{}", std::process::id()));
 		let _ = fs::remove_dir_all(&tmp);
 		fs::create_dir_all(tmp.join(".git/refs/heads")).unwrap();
@@ -1054,9 +1364,12 @@ mod tests {
 		)
 		.unwrap();
 		fs::write(tmp.join("installer.nsi"), "Name \"Demo\"\n").unwrap();
+		fs::write(tmp.join("install.ps1"), "Write-Host \"Hello Windows\"\n").unwrap();
 		fs::write(tmp.join("target/release/dummy.txt"), "cached").unwrap();
 
-		let analysis = analyze_project(&tmp).unwrap();
+		let mut stages = 0usize;
+		let analysis = analyze_project_with_progress(&tmp, |_| stages += 1).unwrap();
+		assert_eq!(stages, 6);
 		assert!(analysis.git.is_git_repo);
 		assert_eq!(analysis.git.branch.as_deref(), Some("main"));
 		assert_eq!(analysis.git.commit_short.as_deref(), Some("01234567"));
@@ -1065,10 +1378,17 @@ mod tests {
 		assert_eq!(analysis.version, "0.4.2");
 		assert!(analysis.detected_frameworks.iter().any(|f| f == "GPUI"));
 		assert!(analysis.cache_dirs.iter().any(|c| c.relative_path == "target/release"));
+		assert!(analysis.scripts.iter().any(|s| s.relative_path == "install.ps1"));
+		assert!(!analysis.script_gaps.is_empty());
 		assert!(analysis
 			.existing_installers
 			.iter()
 			.any(|i| i.provider == InstallerProviderKind::Nsis));
+
+		let sh = translate_ps1_to_sh("Write-Host \"Hello\"", "demo");
+		assert!(sh.contains("echo \"Hello\""));
+		let spx = translate_script_to_spx("Write-Host \"Hi\"", "demo", "install.ps1");
+		assert!(spx.contains("def main():"));
 
 		let generated = scaffold_provider_config(&analysis, InstallerProviderKind::PackageX).unwrap();
 		assert!(generated.iter().all(|p| p.is_file()));
