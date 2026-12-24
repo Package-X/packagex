@@ -118,6 +118,17 @@ enum Commands {
 		#[command(subcommand)]
 		action: SdkCommands,
 	},
+	/// Launch the GPUI PackageX Studio desktop UI (optional initial project path)
+	Studio {
+		project: Option<PathBuf>,
+	},
+	/// Deeply analyze a project folder (Git, languages, build caches, PE/ELF UI binaries, installers)
+	Analyze {
+		#[arg(default_value = ".")]
+		dir: PathBuf,
+		#[arg(long)]
+		json: bool,
+	},
 	/// Clean PackageX-owned test sandboxes and built `dist/` installers
 	Clean {
 		#[arg(default_value = "app.px")]
@@ -243,6 +254,8 @@ fn main() {
 		} => cmd_config(set_signkey, set_signkey_stdin, target, &profile),
 		Commands::Toolbelt { action } => cmd_toolbelt(action),
 		Commands::Sdk { action } => cmd_sdk(action),
+		Commands::Studio { project } => cmd_studio(project),
+		Commands::Analyze { dir, json } => cmd_analyze(&dir, json),
 		Commands::Clean { manifest } => cmd_clean(&manifest),
 	}
 }
@@ -783,3 +796,68 @@ fn resolve_stub_path(explicit: Option<PathBuf>) -> PathBuf {
 	}
 	PathBuf::from(format!("target/debug/px-stub{exe_suffix}"))
 }
+
+fn cmd_studio(project: Option<PathBuf>) {
+	let exe_suffix = if cfg!(target_os = "windows") { ".exe" } else { "" };
+	let studio_name = format!("packx-studio{exe_suffix}");
+	let candidate = std::env::current_exe()
+		.ok()
+		.and_then(|cur| cur.parent().map(|d| d.join(&studio_name)))
+		.filter(|p| p.is_file())
+		.unwrap_or_else(|| PathBuf::from(&studio_name));
+
+	let mut cmd = Command::new(&candidate);
+	if let Some(p) = project {
+		cmd.arg(p);
+	}
+	match cmd.status() {
+		Ok(s) if s.success() => {}
+		Ok(s) => process::exit(s.code().unwrap_or(1)),
+		Err(e) => {
+			eprintln!("Failed launching '{}': {e}", candidate.display());
+			process::exit(ExitCode::GenericError.code());
+		}
+	}
+}
+
+fn cmd_analyze(dir: &Path, json: bool) {
+	match px_analyzer::analyze_project(dir) {
+		Ok(report) => {
+			if json {
+				println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+				return;
+			}
+			println!(
+				"Project Analysis: {} ({})\n  Root      : {}\n  Stack     : {}\n  Frameworks: {}\n  Git       : {}\n  Caches    : {}\n  Binaries  : {}\n  Installers: {}\n  UI Code   : {}\n  Source    : {}",
+				report.project_name,
+				report.version,
+				report.root_dir.display(),
+				report.tech_stack.label(),
+				if report.detected_frameworks.is_empty() {
+					"none".to_string()
+				} else {
+					report.detected_frameworks.join(", ")
+				},
+				if report.git.is_git_repo {
+					format!(
+						"{} ({})",
+						report.git.branch.as_deref().unwrap_or("HEAD"),
+						report.git.commit_short.as_deref().unwrap_or("-")
+					)
+				} else {
+					"not a git repo".to_string()
+				},
+				report.cache_dirs.len(),
+				report.binaries.len(),
+				report.existing_installers.len(),
+				if report.has_ui_code { "yes" } else { "no" },
+				report.recommended_source_dir,
+			);
+		}
+		Err(e) => {
+			eprintln!("Analyze failed: {e}");
+			process::exit(ExitCode::GenericError.code());
+		}
+	}
+}
+

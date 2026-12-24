@@ -264,6 +264,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 	parser.add_argument("--channel", choices=("stable", "nightly"), default="stable", help="SDK staging channel (default: stable)")
 	parser.add_argument("--sdk-version", type=str, default=None, help="Override staged SDK version/release ID")
 	parser.add_argument("--skip-sdk", action="store_true", help="Build packagex only without building or staging sdk")
+	parser.add_argument("--skip-studio", action="store_true", help="Skip building packx-studio GPUI desktop UI binary")
 
 	parser.add_argument("--check", action="store_true", help="Run cargo check --workspace on packagex and sdk")
 	parser.add_argument("--test", action="store_true", help="Run cargo test --workspace on packagex and sdk")
@@ -360,8 +361,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 				dry_run=args.dry_run,
 			)
 
-	# Build packagex binaries (`packx`, `px-stub`, `packx-shim`).
+	# Build packagex binaries (`packx`, `px-stub`, `packx-shim`, and optional `packx-studio`).
+	px_pkgs = ["px-cli", "px-stub", "px-shim"]
+	px_bins = ["packx", "px-stub", "packx-shim"]
+	if not args.skip_studio:
+		px_pkgs.append("px-studio")
+		px_bins.append("packx-studio")
+
 	log_step(f"Building packagex ({profile}) for {target_slug}")
+	pkg_flags: List[str] = []
+	for p in px_pkgs:
+		pkg_flags.extend(["-p", p])
 	run_cmd(
 		[
 			"cargo",
@@ -369,12 +379,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 			*prof_flags,
 			*target_flags,
 			*job_flags,
-			"-p",
-			"px-cli",
-			"-p",
-			"px-stub",
-			"-p",
-			"px-shim",
+			*pkg_flags,
 		],
 		cwd=REPO_ROOT,
 		dry_run=args.dry_run,
@@ -387,7 +392,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 		bundle_bin_dir.mkdir(parents=True, exist_ok=True)
 
 	copied_bins: List[Path] = []
-	for bin_base in ("packx", "px-stub", "packx-shim"):
+	for bin_base in px_bins:
 		fname = exe_name(bin_base, target_os)
 		src_bin = px_bin_dir / fname
 		dst_bin = bundle_bin_dir / fname
@@ -399,6 +404,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 	packx_bin = bundle_bin_dir / exe_name("packx", target_os)
 	stub_bin = bundle_bin_dir / exe_name("px-stub", target_os)
+	studio_bin = bundle_bin_dir / exe_name("packx-studio", target_os)
 
 	# Copy mirrored `packx` plans into `dist/<slug>/packx-plan/` for reference when present.
 	if packx_repo is not None and (packx_repo / "plan").is_dir():
@@ -557,6 +563,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 	if staged_archive:
 		print(f"  SDK archive: {staged_archive}")
 	print("  Quick test commands:")
+	if not args.skip_studio:
+		print(f"    {studio_bin}")
 	print(f"    {packx_bin} check examples/hello-app/hello-app.px")
 	print(f"    {packx_bin} test examples/hello-app/hello-app.px")
 	print(f"    python build.py --all")

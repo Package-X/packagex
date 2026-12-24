@@ -10,6 +10,8 @@ members = [
 	"crates/px-ui-bridge",
 	"crates/px-runtime",
 	"crates/px-assembler",
+	"crates/px-analyzer",
+	"crates/px-studio",
 	"crates/px-stub",
 	"crates/px-cli",
 ]
